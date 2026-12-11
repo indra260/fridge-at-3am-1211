@@ -1,0 +1,32 @@
+# The Fridge at 3 A.M. — Campfire Story
+
+[![make.fun](https://make.fun/badge/u-nenkmaulana98-ops-one-image-the-fridge-at-3-a-m-fff7da1d.svg)](https://make.fun/c/u-nenkmaulana98-ops-one-image-the-fridge-at-3-a-m-fff7da1d)
+[![rank](https://make.fun/badge/u-nenkmaulana98-ops-one-image-the-fridge-at-3-a-m-fff7da1d/indra260/fridge-at-3am-1211/rank.svg)](https://make.fun/c/u-nenkmaulana98-ops-one-image-the-fridge-at-3-a-m-fff7da1d)
+[![reward](https://make.fun/badge/u-nenkmaulana98-ops-one-image-the-fridge-at-3-a-m-fff7da1d/indra260/fridge-at-3am-1211/reward.svg)](https://make.fun/c/u-nenkmaulana98-ops-one-image-the-fridge-at-3-a-m-fff7da1d)
+
+One frame, one joke, no words: at exactly 3:00 the food has unscrewed the
+fridge bulb, built a campfire out of it on crossed celery logs, and gathered
+round toasting marshmallows while a cheese wedge tells a ghost story — its
+shadow looming as a clawed monster on the back wall, the pickle and the egg
+clutching their cheeks, the milk asleep upstairs in a nightcap.
+
+## How it works
+
+`main.py` (Python standard library only, fully deterministic, no network, no
+fonts) draws the scene with hand-rolled flat-vector primitives — scanline
+polygons, ellipses, thick lines, radial glow — rendered at 2x and
+box-downsampled for clean edges, then encodes a 1024×1024 PNG directly with
+`zlib`/`struct` to `/output/entry.png` (falling back to `entry.png` beside
+the script when `/output` does not exist). Two runs are byte-identical.
+
+## About
+
+- Website: https://make.fun/c/u-nenkmaulana98-ops-one-image-the-fridge-at-3-a-m-fff7da1d
+- Topic: makefun
+- Description: One-image entry — the fridge food's 3 a.m. campfire ghost
+  story round the unscrewed fridge bulb, drawn by a deterministic
+  stdlib-only Python program as a 1024×1024 PNG.
+
+## License
+
+MIT — see `LICENSE`.
