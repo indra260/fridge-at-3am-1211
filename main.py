@@ -1,370 +1,404 @@
 #!/usr/bin/env python3
-"""The Fridge at 3 A.M. - campfire ghost story, v2.
+"""The Fridge at 3 A.M. -- "Who ate the cake?"
 
-One frame, no words: the food has unscrewed the fridge bulb, built a
-campfire out of it, and a cheese wedge is telling a ghost story. Its
-shadow looms on the back wall as a clawed monster while the pickle and
-the egg clutch each other and toast marshmallows. The clock says 3:00.
+One frame, no words: the fridge bulb spotlights a cake with a fresh bite
+taken out of it. The cheese, the egg and the milk all point at the pickle,
+who stands there with pink frosting round his mouth, crumbs at his feet
+and a fork hidden behind his back. The clock says 3:00.
 
-Stdlib only, deterministic. Drawn with flat scanline primitives at 2x,
-box-downsampled, encoded as a 1024x1024 PNG with zlib/struct.
+Standard library only, fully deterministic. Drawn with flat scanline
+primitives at 2x and box-downsampled to a 1024x1024 PNG written to
+/output/entry.png (falling back to entry.png beside this script).
 """
+
 import math
 import os
 import struct
 import zlib
 
-W = H = 1024
-SS = 2
-SW, SH = W * SS, H * SS
-buf = bytearray(SW * SH * 3)
+S = 1024          # final size
+SS = 2            # supersample factor
+W = S * SS
+
+# palette
+NAVY = (9, 20, 36)
+FRAME = (128, 155, 171)
+FRAME_D = (82, 108, 127)
+INNER = (22, 61, 72)
+INNER2 = (30, 82, 93)
+GLOW1 = (47, 104, 106)
+GLOW2 = (83, 139, 127)
+SHELF = (196, 222, 226)
+INK = (17, 27, 37)
+CREAM = (255, 243, 214)
+WHITE = (255, 252, 246)
+PINK = (244, 114, 160)
+PINK_D = (214, 74, 128)
+SPONGE = (255, 213, 160)
+SPONGE_D = (240, 178, 110)
+CHEESE = (247, 183, 49)
+CHEESE_D = (222, 143, 28)
+PICKLE = (84, 186, 82)
+PICKLE_D = (52, 146, 62)
+PICKLE_L = (150, 219, 130)
+MILK_BLUE = (74, 144, 217)
+RED = (224, 49, 72)
+CRISPER = (116, 183, 198)
+LETTUCE = (96, 196, 110)
+SWEAT = (140, 216, 255)
+
+px = bytearray(W * W * 3)
 
 
-def C(hexs):
-    return bytes((int(hexs[0:2], 16), int(hexs[2:4], 16), int(hexs[4:6], 16)))
-
-
-# palette: cold fridge night vs warm bulb-fire
-NAVY = C("0b1626")
-FRAME = C("7e97a8")
-FRAME_D = C("54707f")
-WALL_T = C("2e5a66")
-WALL_B = C("4d8894")
-SHADOW = C("12283d")
-SHADOW_EYE = C("bfe8dd")
-GLOW1 = C("54857f")
-GLOW2 = C("9c9668")
-GLOW3 = C("e8cf8a")
-CHEESE = C("f7b733")
-CHEESE_D = C("e08e12")
-CHEESE_HOLE = C("f9cf6b")
-PICKLE = C("57b84c")
-PICKLE_D = C("3d9440")
-PICKLE_L = C("8fd97e")
-EGG = C("fdf3e0")
-YOLK = C("f59e1b")
-BULB = C("fff3c4")
-FLAME_O = C("f97316")
-FLAME_Y = C("fbbf24")
-LOG = C("8a5a33")
-CELERY = C("4c9a52")
-INK = C("1c2733")
-WHITE = C("ffffff")
-CREAM = C("f7ead0")
-RED = C("e5484d")
-PINK = C("f6a5a5")
-MILK = C("f4f8fb")
-MILK_BLUE = C("3b82c4")
-SHELF = C("cfe6ea")
-DRAWER = C("6fa8b4")
-
-
-CLIP = None  # (x0, y0, x1, y1) in canvas units, or None
-
-
-def span(y, x0, x1, col):
-    if y < 0 or y >= SH:
+def _span(y, x0, x1, col):
+    if y < 0 or y >= W:
         return
-    if CLIP is not None:
-        if y < CLIP[1] * SS or y > CLIP[3] * SS:
-            return
-        x0 = max(x0, CLIP[0] * SS)
-        x1 = min(x1, CLIP[2] * SS)
     x0 = max(0, x0)
-    x1 = min(SW - 1, x1)
+    x1 = min(W - 1, x1)
     if x1 < x0:
         return
-    i = (y * SW + x0) * 3
-    buf[i:i + (x1 - x0 + 1) * 3] = col * (x1 - x0 + 1)
+    i = (y * W + x0) * 3
+    px[i:i + (x1 - x0 + 1) * 3] = bytes(col) * (x1 - x0 + 1)
 
 
-def rect(x, y, w, h, col):
-    x, y, w, h = int(x * SS), int(y * SS), int(w * SS), int(h * SS)
-    for yy in range(y, y + h):
-        span(yy, x, x + w - 1, col)
+def rect(x0, y0, x1, y1, col):
+    for y in range(int(y0 * SS), int(y1 * SS) + 1):
+        _span(y, int(x0 * SS), int(x1 * SS), col)
 
 
 def ellipse(cx, cy, rx, ry, col):
     cx, cy, rx, ry = cx * SS, cy * SS, rx * SS, ry * SS
-    y0, y1 = int(cy - ry), int(cy + ry)
-    for yy in range(y0, y1 + 1):
-        t = (yy - cy) / ry
+    for y in range(int(cy - ry), int(cy + ry) + 1):
+        t = (y - cy) / ry
         if abs(t) > 1:
             continue
         dx = rx * math.sqrt(1 - t * t)
-        span(yy, int(cx - dx), int(cx + dx), col)
+        _span(y, int(cx - dx), int(cx + dx), col)
 
 
 def circle(cx, cy, r, col):
     ellipse(cx, cy, r, r, col)
 
 
-def polygon(pts, col):
-    p = [(x * SS, y * SS) for x, y in pts]
-    ys = [q[1] for q in p]
-    for yy in range(int(min(ys)), int(max(ys)) + 1):
-        xs = []
-        for i in range(len(p)):
-            x1, y1 = p[i]
-            x2, y2 = p[(i + 1) % len(p)]
-            if (y1 <= yy < y2) or (y2 <= yy < y1):
-                xs.append(x1 + (yy - y1) * (x2 - x1) / (y2 - y1))
-        xs.sort()
-        for i in range(0, len(xs) - 1, 2):
-            span(yy, int(xs[i]), int(xs[i + 1]), col)
-
-
-def thick_line(x1, y1, x2, y2, w, col):
-    dist = math.hypot(x2 - x1, y2 - y1)
-    steps = max(2, int(dist / max(2.0, w * 0.35)))
-    for i in range(steps + 1):
-        t = i / steps
-        circle(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, w / 2, col)
-
-
-def polyline(pts, w, col):
-    for i in range(len(pts) - 1):
-        thick_line(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], w, col)
-
-
-def rrect(x, y, w, h, r, col):
-    rect(x + r, y, w - 2 * r, h, col)
-    rect(x, y + r, w, h - 2 * r, col)
-    for cx, cy in ((x + r, y + r), (x + w - r, y + r),
-                   (x + r, y + h - r), (x + w - r, y + h - r)):
+def rrect(x0, y0, x1, y1, r, col):
+    rect(x0 + r, y0, x1 - r, y1, col)
+    rect(x0, y0 + r, x1, y1 - r, col)
+    for cx, cy in ((x0 + r, y0 + r), (x1 - r, y0 + r),
+                   (x0 + r, y1 - r), (x1 - r, y1 - r)):
         circle(cx, cy, r, col)
 
 
-def claw_hand(cx, cy, r, col, flip=1):
-    circle(cx, cy, r, col)
-    for dx, dy in ((-0.95, -0.75), (-0.3, -1.15), (0.45, -1.1), (1.0, -0.55)):
-        thick_line(cx, cy, cx + flip * dx * r * 1.25, cy + dy * r * 1.25,
-                   r * 0.52, col)
+def poly(points, col):
+    pts = [(x * SS, y * SS) for x, y in points]
+    ys = [p[1] for p in pts]
+    for y in range(int(min(ys)), int(max(ys)) + 1):
+        nodes = []
+        for i in range(len(pts)):
+            x1, y1 = pts[i]
+            x2, y2 = pts[(i + 1) % len(pts)]
+            if (y1 <= y < y2) or (y2 <= y < y1):
+                nodes.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
+        nodes.sort()
+        for i in range(0, len(nodes) - 1, 2):
+            _span(y, int(nodes[i]), int(nodes[i + 1]), col)
 
 
-def eye(cx, cy, r, look_x=0, look_y=0):
-    circle(cx, cy, r, WHITE)
+def line(x0, y0, x1, y1, width, col):
+    """Thick line with round caps (capsule)."""
+    x0, y0, x1, y1 = x0 * SS, y0 * SS, x1 * SS, y1 * SS
+    r = width * SS / 2
+    dx, dy = x1 - x0, y1 - y0
+    length2 = dx * dx + dy * dy or 1
+    for y in range(int(min(y0, y1) - r), int(max(y0, y1) + r) + 1):
+        if y < 0 or y >= W:
+            continue
+        for x in range(int(min(x0, x1) - r), int(max(x0, x1) + r) + 1):
+            if x < 0 or x >= W:
+                continue
+            t = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / length2))
+            ex, ey = x0 + t * dx - x, y0 + t * dy - y
+            if ex * ex + ey * ey <= r * r:
+                i = (y * W + x) * 3
+                px[i:i + 3] = bytes(col)
+
+
+def eye(cx, cy, r, look_x, look_y=0):
+    ellipse(cx, cy, r + 2.5, r * 1.18 + 2.5, INK)
+    ellipse(cx, cy, r, r * 1.18, WHITE)
     circle(cx + look_x, cy + look_y, r * 0.48, INK)
-    circle(cx + look_x - r * 0.16, cy + look_y - r * 0.18, r * 0.16, WHITE)
+    circle(cx + look_x + r * 0.16, cy + look_y - r * 0.16, r * 0.15, WHITE)
 
 
-def scared_mouth(cx, cy, rx, ry):
-    ellipse(cx, cy, rx, ry, C("5b2a20"))
-    ellipse(cx, cy + ry * 0.45, rx * 0.55, ry * 0.42, RED)
+def brow(x0, y0, x1, y1):
+    line(x0, y0, x1, y1, 9, INK)
+
+
+def pointing_arm(x0, y0, x1, y1, col, finger_dx=34, finger_dy=-6):
+    """Arm ending in a hand with one accusing finger."""
+    line(x0, y0, x1, y1, 26, INK)
+    line(x0, y0, x1, y1, 17, col)
+    line(x1, y1, x1 + finger_dx, y1 + finger_dy, 14, INK)
+    line(x1, y1, x1 + finger_dx, y1 + finger_dy, 9, col)
+    circle(x1, y1, 17, INK)
+    circle(x1, y1, 13, col)
+
+
+def backdrop(x, y):
+    """Colour of the fridge interior + spotlight cone at a point, so a
+    bite punched out of the cake shows exactly what is behind it."""
+    def in_cone(top_half, bot_half):
+        if y < 168 or y > 812:
+            return False
+        half = top_half + (bot_half - top_half) * (y - 168) / 644
+        return abs(x - 512) <= half
+    if in_cone(20, 188):
+        return GLOW2
+    if in_cone(42, 278):
+        return GLOW1
+    return INNER2 if y < 300 else INNER
+
+
+def bite_punch(circles):
+    """Erase scallop circles, repainting the true backdrop, with a dark
+    crescent on the cake side of each scallop."""
+    for cx, cy, r in circles:
+        for yy in range(int((cy - r - 6) * SS), int((cy + r + 6) * SS) + 1):
+            for xx in range(int((cx - r - 6) * SS),
+                            int((cx + r + 6) * SS) + 1):
+                x, y = xx / SS, yy / SS
+                d = math.hypot(x - cx, y - cy)
+                d_shift = math.hypot(x - (cx - 6), y - (cy + 2))
+                if d <= r:
+                    col = backdrop(x, y)
+                elif d_shift <= r:
+                    col = INK
+                else:
+                    continue
+                i = (yy * W + xx) * 3
+                px[i:i + 3] = bytes(col)
 
 
 def draw():
     # ---- room + fridge shell -------------------------------------------
-    rect(0, 0, W, H, NAVY)
-    for sx, sy in ((36, 180), (988, 260), (30, 640), (992, 700), (60, 920)):
-        circle(sx, sy, 3, C("33506e"))
-    rrect(52, 36, 920, 952, 56, FRAME_D)
-    rrect(66, 50, 892, 924, 48, FRAME)
-    # interior wall, banded gradient (dark top = 3 a.m.)
-    for i in range(24):
-        t = i / 23
-        col = bytes(int(WALL_T[k] + (WALL_B[k] - WALL_T[k]) * t)
-                    for k in range(3))
-        rect(96, 84 + i * 34, 832, 35, col)
-    # side walls for depth
-    polygon([(96, 84), (150, 140), (150, 850), (96, 906)], C("3a6b76"))
-    polygon([(928, 84), (874, 140), (874, 850), (928, 906)], C("3a6b76"))
-    rect(96, 84, 832, 14, C("22454f"))
-    # door hinges
-    for hy in (210, 790):
-        rrect(38, hy, 34, 74, 10, FRAME_D)
-        circle(55, hy + 37, 7, NAVY)
+    rect(0, 0, S, S, NAVY)
+    for x, y in ((18, 210), (1006, 300), (14, 700), (1010, 760), (500, 14)):
+        circle(x, y, 3, (70, 100, 130))
+    rrect(36, 36, 988, 988, 58, FRAME_D)
+    rrect(48, 48, 976, 976, 50, FRAME)
+    rrect(88, 88, 936, 936, 34, INNER)
+    rect(88, 88, 936, 300, INNER2)
+    # hinges
+    for y in (250, 740):
+        rrect(22, y, 66, y + 74, 10, FRAME_D)
+        circle(44, y + 37, 7, INK)
 
-    # ---- monster shadow on the back wall -------------------------------
-    # deliberately NOT a triangle: a hunched blob with raised claw arms,
-    # so it never reads as a second cheese.
-    ellipse(560, 322, 198, 192, SHADOW)                 # hunched body
-    ellipse(560, 212, 118, 102, SHADOW)                 # head hump
-    polygon([(478, 152), (448, 78), (522, 122)], SHADOW)   # horns
-    polygon([(642, 152), (672, 78), (598, 122)], SHADOW)
-    polyline([(420, 350), (338, 288), (308, 196)], 54, SHADOW)   # left arm
-    polyline([(700, 350), (782, 288), (812, 196)], 54, SHADOW)   # right arm
-    claw_hand(306, 184, 32, SHADOW, flip=-1)
-    claw_hand(814, 184, 32, SHADOW, flip=1)
-    ellipse(514, 258, 21, 30, SHADOW_EYE)
-    ellipse(606, 258, 21, 30, SHADOW_EYE)
-    # jagged grin
-    grin = []
-    for i in range(9):
-        grin.append((478 + i * 20.5, 352 + (26 if i % 2 else 0)))
-    polyline(grin, 13, SHADOW_EYE)
+    # ---- bulb + spotlight cone -----------------------------------------
+    poly([(470, 168), (554, 168), (790, 812), (234, 812)], GLOW1)
+    poly([(492, 168), (532, 168), (700, 812), (324, 812)], GLOW2)
+    line(512, 88, 512, 128, 7, INK)
+    circle(512, 158, 40, (255, 226, 140))
+    circle(512, 158, 31, CREAM)
+    line(498, 168, 508, 146, 6, (240, 160, 40))
+    line(508, 146, 518, 168, 6, (240, 160, 40))
+    line(518, 168, 528, 146, 6, (240, 160, 40))
+    rrect(496, 112, 528, 132, 5, (150, 165, 175))
 
     # ---- clock: exactly 3:00 -------------------------------------------
-    circle(178, 182, 62, INK)
-    circle(178, 182, 53, CREAM)
+    circle(178, 198, 68, INK)
+    circle(178, 198, 59, CREAM)
     for k in range(12):
         a = k * math.pi / 6
-        thick_line(178 + 42 * math.sin(a), 182 - 42 * math.cos(a),
-                   178 + 49 * math.sin(a), 182 - 49 * math.cos(a), 5, INK)
-    thick_line(178, 182, 178, 144, 9, INK)               # minute hand up
-    thick_line(178, 182, 216, 182, 11, RED)              # hour hand at 3
-    circle(178, 182, 8, INK)
+        line(178 + 46 * math.sin(a), 198 - 46 * math.cos(a),
+             178 + 54 * math.sin(a), 198 - 54 * math.cos(a), 5, INK)
+    line(178, 198, 178, 152, 9, INK)          # minute hand up
+    line(178, 198, 218, 198, 11, RED)         # hour hand on 3
+    circle(178, 198, 8, INK)
 
-    # ---- empty bulb socket: the bulb is down at the campfire -----------
-    thick_line(372, 84, 372, 122, 7, INK)
-    rrect(352, 120, 40, 26, 6, C("9fb6c0"))
-    rect(352, 130, 40, 5, FRAME_D)
-    rect(352, 139, 40, 5, FRAME_D)
+    # vent slits, top right
+    for i in range(4):
+        rect(852, 116 + i * 16, 916, 124 + i * 16, INNER)
 
-    # ---- sleeping milk on the top shelf (small, one gag only) ----------
-    rect(742, 330, 150, 12, SHELF)
-    polygon([(770, 330), (770, 252), (796, 224), (838, 224), (864, 252),
-             (864, 330)], MILK)
-    polygon([(770, 252), (796, 224), (838, 224), (864, 252)], MILK_BLUE)
-    rect(770, 292, 94, 16, MILK_BLUE)
-    polyline([(792, 278), (802, 286), (812, 278)], 6, INK)   # closed eye
-    polyline([(824, 278), (834, 286), (844, 278)], 6, INK)
-    ellipse(817, 318, 10, 6, PINK)
-    polygon([(838, 224), (884, 196), (892, 232)], C("5b4bc4"))  # nightcap
-    circle(888, 194, 11, CREAM)
+    # ---- shelves + background jars --------------------------------------
+    for x, h, col in ((262, 74, (58, 108, 116)), (322, 56, (66, 118, 122))):
+        rrect(x, 300 - h, x + 44, 300, 8, col)
+        rect(x + 6, 300 - h - 12, x + 38, 300 - h, col)
+    rect(104, 300, 920, 312, SHELF)
+    rect(104, 806, 920, 824, SHELF)
+    rect(104, 824, 920, 834, (140, 175, 185))
 
-    # ---- warm glow from the campfire (clipped to the interior) ----------
-    global CLIP
-    CLIP = (100, 88, 924, 902)
-    ellipse(470, 790, 385, 255, GLOW1)
-    ellipse(470, 800, 290, 190, GLOW2)
-    ellipse(470, 810, 195, 128, GLOW3)
-    CLIP = None
+    # ---- crisper drawer with lettuce ------------------------------------
+    rrect(150, 850, 874, 922, 22, CRISPER)
+    for x in (240, 330, 700, 790):
+        circle(x, 856, 30, LETTUCE)
+        circle(x + 34, 862, 22, LETTUCE)
+    rrect(150, 850, 874, 922, 22, CRISPER)
+    rect(452, 878, 572, 892, (80, 140, 158))
+    for x in (262, 738):                     # two lettuce eyes peek out
+        circle(x - 14, 884, 11, WHITE)
+        circle(x + 14, 884, 11, WHITE)
+        circle(x - 12, 886, 5, INK)
+        circle(x + 16, 886, 5, INK)
 
-    # ---- floor shelf + crisper drawer with peeking peas ----------------
-    rect(130, 824, 764, 16, SHELF)
-    rrect(180, 852, 664, 104, 26, DRAWER)
-    rrect(196, 866, 632, 76, 20, C("87bcc6"))
-    rect(440, 852, 144, 14, FRAME_D)
-    for px in (300, 724):
-        for dx in (-34, 0, 34):
-            circle(px + dx, 912, 24, PICKLE)
-        eye(px - 13, 924, 11)
-        eye(px + 13, 924, 11)
+    # ---- egg on the top shelf, pointing down at the pickle --------------
+    pointing_arm(492, 252, 548, 296, CREAM, finger_dx=30, finger_dy=12)
+    ellipse(452, 238, 46, 62, INK)
+    ellipse(452, 238, 40, 56, CREAM)
+    eye(434, 234, 16, 7)
+    eye(468, 234, 16, 7)
+    brow(416, 204, 444, 215)
+    brow(488, 204, 462, 215)
+    ellipse(452, 272, 10, 13, INK)
+    ellipse(452, 276, 6, 7, RED)
 
-    # ---- cheese storyteller (centre-left, big) --------------------------
-    # raised arms first, behind the wedge
-    polyline([(318, 630), (248, 532), (226, 446)], 34, CHEESE_D)
-    polyline([(512, 630), (584, 532), (610, 446)], 34, CHEESE_D)
-    claw_hand(224, 434, 25, CHEESE, flip=-1)
-    claw_hand(612, 434, 25, CHEESE, flip=1)
-    # wedge with ink outline (offset copies)
-    wedge = [(415, 424), (262, 818), (568, 818)]
-    polygon([(415, 412), (250, 826), (580, 826)], INK)
-    polygon(wedge, CHEESE)
-    polygon([(415, 424), (568, 818), (500, 818)], CHEESE_D)  # shaded side
-    for hx, hy, hr in ((415, 522, 25), (338, 716, 30), (492, 724, 21)):
-        circle(hx, hy, hr, CHEESE_HOLE)
-    # face: storytelling, mid-roar (kept clear of the bulb below)
-    polyline([(340, 572), (390, 556)], 13, INK)          # brows
-    polyline([(440, 556), (490, 572)], 13, INK)
-    eye(368, 602, 27, look_x=6)
-    eye(462, 602, 27, look_x=6)
-    ellipse(415, 672, 40, 46, C("5b2a20"))               # open mouth
-    ellipse(415, 698, 23, 17, RED)
-    polygon([(386, 638), (405, 638), (395, 666)], WHITE)  # fangs
-    polygon([(425, 638), (444, 638), (434, 666)], WHITE)
-    ellipse(316, 656, 18, 11, PINK)
-    ellipse(514, 656, 18, 11, PINK)
+    # ---- milk carton top right, pointing down-left ----------------------
+    pointing_arm(782, 262, 722, 348, WHITE, finger_dx=-12, finger_dy=30)
+    poly([(768, 206), (796, 168), (844, 168), (872, 206)], INK)
+    poly([(774, 204), (798, 176), (842, 176), (866, 204)], MILK_BLUE)
+    rrect(768, 202, 872, 302, 6, INK)
+    rrect(774, 208, 866, 296, 5, WHITE)
+    rect(774, 258, 866, 282, MILK_BLUE)
+    eye(800, 234, 15, -6, 5)
+    eye(840, 234, 15, -6, 5)
+    brow(784, 210, 808, 219)
+    brow(854, 210, 832, 219)
 
-    # ---- pickle + egg huddled right, clutching cheeks -------------------
-    # pickle
-    ellipse(700, 648, 82, 178, INK)
-    ellipse(700, 648, 74, 170, PICKLE)
-    for bx, by in ((664, 540), (724, 586), (656, 660), (736, 720),
-                   (678, 766)):
-        ellipse(bx, by, 13, 19, PICKLE_L)
-    eye(672, 596, 25, look_x=-7)
-    eye(722, 596, 25, look_x=-7)
-    scared_mouth(697, 662, 19, 26)
-    ellipse(700, 516, 17, 11, PICKLE_D)
-    circle(632, 676, 25, PICKLE_D)                       # hands on cheeks
-    circle(764, 676, 25, PICKLE_D)
-    for tx in (606, 794):                                # tremble marks
-        polyline([(tx, 560), (tx + 12, 592), (tx, 624)], 7, CREAM)
+    # ---- cheese wedge, left (its pointing arm is drawn over the cake) ---
+    poly([(122, 812), (306, 812), (214, 512)], INK)
+    poly([(134, 802), (294, 802), (214, 532)], CHEESE)
+    for x, y, r in ((168, 756, 16), (256, 758, 13), (214, 566, 11)):
+        circle(x, y, r, CHEESE_D)
+    eye(186, 668, 17, 7)
+    eye(240, 668, 17, 7)
+    brow(164, 634, 202, 646)
+    brow(262, 634, 226, 646)
+    ellipse(214, 716, 13, 17, INK)
+    ellipse(214, 722, 8, 9, RED)
+    ellipse(158, 706, 12, 8, (255, 170, 150))
+    ellipse(272, 706, 12, 8, (255, 170, 150))
 
-    # egg (plain shell, tiny yolk bow of fright - no belly yolk)
-    ellipse(856, 678, 80, 146, INK)
-    ellipse(856, 678, 72, 138, EGG)
-    eye(828, 632, 23, look_x=-6)
-    eye(882, 632, 23, look_x=-6)
-    scared_mouth(855, 700, 17, 24)
-    ellipse(800, 688, 15, 10, PINK)
-    ellipse(910, 688, 15, 10, PINK)
-    circle(792, 714, 21, C("f3ddba"))                    # hands on cheeks
-    circle(920, 714, 21, C("f3ddba"))
+    # ---- the cake: victim, centre stage ----------------------------------
+    ellipse(430, 800, 196, 28, INK)
+    ellipse(430, 796, 188, 24, WHITE)
+    rrect(290, 548, 570, 786, 26, INK)
+    rrect(298, 556, 562, 778, 22, SPONGE)
+    rect(298, 636, 562, 664, PINK)
+    rect(298, 706, 562, 734, PINK)
+    # frosting cap with drips
+    rrect(290, 522, 570, 600, 30, INK)
+    rrect(298, 530, 562, 592, 26, (255, 240, 246))
+    for x, r in ((330, 20), (392, 26), (458, 18), (516, 24)):
+        circle(x, 594, r, (255, 240, 246))
+    # cherries (one survivor)
+    line(362, 514, 382, 484, 6, (70, 140, 70))
+    circle(360, 520, 27, INK)
+    circle(360, 520, 23, RED)
+    circle(352, 512, 7, (255, 170, 180))
+    # THE BITE: scallops eaten out of the top-right corner
+    bite_punch([(574, 538, 36), (544, 512, 24), (580, 584, 30)])
+    # cake face: shocked, staring at the pickle
+    eye(384, 676, 19, 8, -3)
+    eye(446, 676, 19, 8, -3)
+    brow(360, 640, 398, 630)
+    brow(470, 640, 434, 630)
+    ellipse(415, 726, 14, 18, INK)
+    ellipse(415, 732, 8, 9, RED)
+    ellipse(340, 714, 14, 9, (255, 170, 180))
+    ellipse(492, 714, 14, 9, (255, 170, 180))
+    # cake's own accusing arm
+    pointing_arm(548, 716, 622, 682, SPONGE, finger_dx=38, finger_dy=-8)
+    # cheese's accusing arm, reaching across the cake's left edge
+    pointing_arm(252, 728, 318, 706, CHEESE, finger_dx=32, finger_dy=-4)
 
-    # ---- campfire: the unscrewed bulb, BIG, foreground ------------------
-    # rounded flame tongues licking up both sides of the bulb
-    for fx, fy, frx, fry, col in ((398, 768, 36, 86, FLAME_O),
-                                  (542, 768, 36, 86, FLAME_O),
-                                  (416, 786, 22, 56, FLAME_Y),
-                                  (524, 786, 22, 56, FLAME_Y)):
-        ellipse(fx, fy, frx, fry, col)
-        polygon([(fx - frx, fy), (fx, fy - fry - 34), (fx + frx, fy)], col)
-    # crossed logs + celery
-    thick_line(352, 850, 588, 812, 30, LOG)
-    thick_line(588, 850, 352, 812, 30, C("6f4525"))
-    thick_line(376, 866, 564, 866, 22, CELERY)
-    circle(352, 850, 15, C("c99a63"))
-    circle(588, 850, 15, C("c99a63"))
-    # the bulb itself, low and in front of the cheese's base only
-    circle(470, 766, 74, INK)
-    circle(470, 766, 66, BULB)
-    ellipse(444, 740, 22, 30, WHITE)                     # glass highlight
-    polyline([(442, 792), (456, 760), (470, 784), (484, 760), (498, 792)],
-             9, FLAME_O)                                 # filament
-    rrect(448, 824, 44, 24, 5, C("9fb6c0"))              # screw base
-    rect(448, 831, 44, 5, FRAME_D)
-    rect(448, 840, 44, 5, FRAME_D)
+    # ---- crumb trail from cake to pickle ---------------------------------
+    for x, y, r, col in ((612, 800, 7, PINK), (640, 792, 6, SPONGE_D),
+                         (664, 802, 8, PINK), (690, 790, 6, PINK_D),
+                         (626, 776, 5, PINK_D), (676, 772, 5, PINK)):
+        circle(x, y, r, col)
 
-    # ---- one marshmallow on the pickle's stick, into the fire -----------
-    thick_line(648, 786, 566, 740, 9, LOG)
-    rrect(526, 716, 64, 46, 17, INK)
-    rrect(531, 721, 54, 36, 14, WHITE)
-    ellipse(570, 739, 11, 9, C("e8b06a"))                # toasted spot
-    # sparks
-    for sx, sy, sr in ((372, 626, 6), (574, 610, 7), (470, 664, 5),
-                       (610, 676, 5), (336, 700, 5)):
-        circle(sx, sy, sr, FLAME_Y)
+    # ---- the pickle: caught red-handed (pink-mouthed) --------------------
+    # fork hidden behind his back, peeking out on the right
+    line(828, 700, 868, 596, 11, (190, 205, 215))
+    for dx in (-13, 0, 13):
+        line(868 + dx, 596, 872 + dx, 552, 7, (210, 225, 235))
+    rect(852, 588, 888, 606, (190, 205, 215))
+    # raised surrender hand on the left
+    line(662, 620, 612, 520, 26, INK)
+    line(662, 620, 612, 520, 17, PICKLE)
+    circle(608, 508, 19, INK)
+    circle(608, 508, 15, PICKLE)
+    circle(604, 512, 8, PINK)          # frosting on his raised palm too
+    for dx, dy in ((-15, -24), (0, -30), (15, -24)):
+        line(608, 500, 608 + dx, 500 + dy, 14, INK)
+        line(608, 500, 608 + dx, 500 + dy, 9, PICKLE)
+    # body
+    ellipse(740, 612, 100, 202, INK)
+    ellipse(740, 612, 92, 194, PICKLE)
+    ellipse(740, 668, 58, 118, PICKLE_L)
+    for x, y, r in ((684, 500, 13), (792, 452, 11), (806, 620, 14),
+                    (676, 716, 12), (788, 742, 10)):
+        circle(x, y, r, PICKLE_D)
+    # frosting smeared round his mouth + drips
+    ellipse(740, 580, 56, 40, PINK)
+    for x, r in ((706, 15), (740, 19), (774, 14)):
+        circle(x, 612, r, PINK)
+    circle(716, 648, 8, PINK)
+    circle(762, 656, 6, PINK_D)
+    # guilty face above the frosting
+    eye(706, 506, 21, -8, -2)
+    eye(772, 506, 21, -8, -2)
+    brow(678, 462, 712, 452)
+    brow(800, 462, 766, 452)
+    # wobbly mouth pressed through the frosting
+    line(714, 584, 732, 574, 8, INK)
+    line(732, 574, 748, 584, 8, INK)
+    line(748, 584, 764, 574, 8, INK)
+    # sweat drops
+    for x, y in ((632, 452), (850, 470)):
+        poly([(x, y - 24), (x - 13, y + 12), (x + 13, y + 12)], SWEAT)
+        circle(x, y + 10, 13, SWEAT)
+    # pink crumbs on his belly
+    for x, y, r in ((718, 700, 6), (754, 726, 7), (736, 762, 5)):
+        circle(x, y, r, PINK)
+
+    # (no accusation rays: the four pointing fingers say it already)
 
 
 def encode_png():
-    # box downsample 2x -> 1024
     raw = bytearray()
-    for y in range(H):
+    for y in range(S):
         raw.append(0)
-        row0 = (2 * y) * SW * 3
-        row1 = (2 * y + 1) * SW * 3
-        out = bytearray(W * 3)
-        for x in range(W):
-            i0 = row0 + 6 * x
-            i1 = row1 + 6 * x
-            for k in range(3):
-                out[3 * x + k] = (buf[i0 + k] + buf[i0 + 3 + k] +
-                                  buf[i1 + k] + buf[i1 + 3 + k]) // 4
-        raw += out
+        top = (2 * y) * W * 3
+        bot = (2 * y + 1) * W * 3
+        row = bytearray(S * 3)
+        for x in range(S):
+            i = top + 6 * x
+            j = bot + 6 * x
+            o = 3 * x
+            row[o] = (px[i] + px[i + 3] + px[j] + px[j + 3]) >> 2
+            row[o + 1] = (px[i + 1] + px[i + 4] + px[j + 1] + px[j + 4]) >> 2
+            row[o + 2] = (px[i + 2] + px[i + 5] + px[j + 2] + px[j + 5]) >> 2
+        raw += row
 
     def chunk(tag, data):
-        c = struct.pack(">I", len(data)) + tag + data
-        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
 
-    png = b"\x89PNG\r\n\x1a\n"
-    png += chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
-    png += chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-    png += chunk(b"IEND", b"")
-    return png
+    ihdr = struct.pack(">IIBBBBB", S, S, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+            + chunk(b"IEND", b""))
 
 
 def main():
     draw()
-    png = encode_png()
-    out = "/output/entry.png"
-    if not os.path.isdir("/output"):
+    data = encode_png()
+    if os.path.isdir("/output"):
+        out = "/output/entry.png"
+    else:
         out = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "entry.png")
-    with open(out, "wb") as f:
-        f.write(png)
+    with open(out, "wb") as fh:
+        fh.write(data)
 
 
 if __name__ == "__main__":
